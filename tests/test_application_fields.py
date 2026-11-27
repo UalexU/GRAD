@@ -40,11 +40,14 @@ with sync_playwright() as pw:
     ctx=pw.chromium.launch_persistent_context(tempfile.mkdtemp(), executable_path=os.environ['GF_CHROMIUM'], headless=True,args=[f'--disable-extensions-except={ext}',f'--load-extension={ext}'])
     sw=ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker')
     settings=ctx.pages[0]
+    pdf_warnings = []
+    settings.on('console', lambda message: pdf_warnings.append(message.text) if 'standardFontDataUrl' in message.text or 'Unable to load font' in message.text else None)
     settings.goto(sw.url.rsplit('/',1)[0]+'/options.html')
     transcript=Path(tempfile.mkdtemp())/'sample-transcript.pdf'
     sample_pdf(transcript)
     settings.locator('#transcript-files').set_input_files(str(transcript))
     expect(settings.locator('#document-status')).to_have_text('PDFs saved locally.',timeout=25000)
+    assert not pdf_warnings, pdf_warnings
     details=settings.locator('#saved-documents').inner_text()
     assert '32 Lafayette course units' in details and '128 semester credit hours' in details, details
     cv = transcript.with_name('sample-cv.pdf')

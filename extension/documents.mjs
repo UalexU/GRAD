@@ -46,6 +46,7 @@ async function summarizeTranscript(bytes) {
   pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("vendor/pdfjs/pdf.worker.min.mjs");
   const task = pdfjs.getDocument({
     data: bytes.slice(), isEvalSupported: false, enableXfa: false,
+    standardFontDataUrl: chrome.runtime.getURL("vendor/pdfjs/standard_fonts/"),
     useWasm: false, useSystemFonts: false, disableFontFace: true,
   });
   try {
