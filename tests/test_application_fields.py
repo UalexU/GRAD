@@ -95,7 +95,7 @@ with sync_playwright() as pw:
     open_gradfill(sw)
     expect(panel(page).locator(".card.ok")).to_be_visible()
     page.locator("#first").fill("Manually edited")
-    panel(page).get_by_role("button", name="Fill 1 ticked field").click()
+    panel(page).get_by_role("button", name="Fill 1 selected").click()
     expect(page.locator("#first")).to_have_value("Manually edited")
     expect(panel(page).locator(".res.bad")).to_contain_text("changed after scanning")
     page.locator("#send-test").click()

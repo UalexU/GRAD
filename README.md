@@ -19,6 +19,12 @@ Two pieces that work together, with all your data kept **only in your own browse
    country code, GPA above its scale, passport expiring soon, and so on).
 5. Pin the GradFill icon to the toolbar.
 
+## Reorder recommenders and review answers
+
+In Settings → Recommenders, use Move up or Move down, then Save details. The order is used in the recommender picker and for numbered recommender fields.
+
+The review panel shows the record picker first, followed by Needs your attention and Ready to fill. Filled answers and other fields are expandable. Choose Fill selected to enter selected answers, or Done to return to the application.
+
 ## Additional profile fields
 
 The Citizenship section can store a primary and second citizenship and an explicit answer to the dual-citizenship question. GradFill asks you to review answers about dual citizenship and the second country, even when the label and other hints agree.

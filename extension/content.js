@@ -812,13 +812,21 @@
     .msg.warn { background: var(--warning-bg); } .msg.err { background: var(--error-bg); } .msg.good { background: var(--success-bg); }
     .guard { margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--border); font-size: 13px; }
     .row2 { display: flex; gap: 6px; margin-top: 6px; }
+    .field-group { margin: 16px 0 8px; font-size: 14px; }
+    .field-summary { margin: 12px 0; }
+    .field-summary > summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
+    .card details > summary { cursor: pointer; color: var(--link); }
+    .mode { padding: 8px 0; font-size: 13px; color: var(--muted); }
+    .foot .act:first-child { flex: 1; }
+    .bar label.pick { border: 1px solid var(--border); }
+
   `));
   const panel = h("div", { class: "panel", role: "dialog", "aria-label": "GradFill review panel" });
   root.append(panel);
 
   function render(message) {
     panel.replaceChildren();
-    panel.append(h("header", {}, h("b", {}, "GradFill — review this page"),
+    panel.append(h("header", {}, h("b", {}, "GradFill · Fill this page"),
       h("button", { title: "Close", "aria-label": "Close", onclick: closePanel }, "×")));
     const body = h("div", { class: "body" });
     panel.append(body);
@@ -836,7 +844,11 @@
     const appSel = h("select", { onchange: e => { S.appId = e.target.value; render(); } },
       h("option", { value: "" }, apps.length ? "— not linked —" : "— add schools on the tracker site —"),
       apps.map(a => h("option", { value: a.id, selected: a.id === S.appId }, `${a.school}${a.program ? " · " + a.program : ""}`)));
-    bar.append(h("label", {}, "Application", appSel));
+    if (apps.length) {
+      const tracker = h("details", { class: "field-summary" }, h("summary", {}, "Application tracker"),
+        h("label", {}, "Application", appSel));
+      bar.append(tracker);
+    }
     const chosen = apps.find(a => a.id === S.appId);
     if (chosen && !linked(chosen, location.hostname))
       bar.append(h("div", { class: "msg warn" }, `This site (${location.hostname}) isn't linked to ${chosen.school} yet. `,
@@ -864,21 +876,32 @@
       bar.append(h("label", {}, "Dates on this page are for", sel));
     }
     body.append(bar);
+    const settingsButton = h("button", { class: "act sec", onclick: () => chrome.runtime.sendMessage({ type: "open-options" }) }, "Edit saved details");
+    body.append(h("div", { class: "mode" }, S.autoFill ? "Automatic fill is on. Review highlighted answers below." : "Review mode. Select answers, then press Fill selected.", settingsButton));
 
-    const c = k => S.rows.filter(r => r.status === k).length;
-    body.append(h("p", { class: "muted" },
-      `${S.rows.length} fields · ${c("ok") + c("verify")} sure · ${c("flag")} need your decision · ${c("manual") + c("upload")} for you to do · ${c("none")} not in your details. ` +
-      (S.autoFill ? "GradFill fills the fields it is sure about when you click its icon; ticked rows are filled again when you press the button below."
-        : "Ticked rows will be filled. Nothing is filled until you press the button below.")));
-
-    for (const r of S.rows) body.append(card(r));
+    const completed = S.rows.filter(row => row.result?.ok);
+    const attention = S.rows.filter(row => !row.result?.ok && (row.status === "flag" || row.result || row.documentKind ||
+      (row.status === "none" && (row.f.required || row.list))));
+    const ready = S.rows.filter(row => !row.result && ["ok", "verify"].includes(row.status));
+    const other = S.rows.filter(row => !completed.includes(row) && !attention.includes(row) && !ready.includes(row));
+    body.append(h("p", { class: "muted", role: "status" },
+      completed.length + " filled · " + ready.length + " ready · " + attention.length + " need attention"));
+    for (const [heading, rows] of [["Needs your attention", attention], ["Ready to fill", ready]]) {
+      if (rows.length) body.append(h("h2", { class: "field-group" }, heading + " (" + rows.length + ")"), ...rows.map(card));
+    }
+    for (const [heading, rows] of [["Filled answers", completed], ["Other fields · answer on the application", other]]) {
+      if (rows.length) body.append(h("details", { class: "field-summary" },
+        h("summary", {}, heading + " (" + rows.length + ")"), rows.map(card)));
+    }
+    if (!S.rows.length) body.append(h("p", { class: "msg" }, "No supported fields on this page. Open an application section and choose Rescan."));
 
     body.append(guardBox());
 
     const n = S.rows.filter(r => r.approved).length;
     panel.append(h("div", { class: "foot" },
+      h("button", { class: "act", disabled: !n, onclick: doFill }, "Fill " + n + " selected"),
       h("button", { class: "act sec", onclick: replan }, "Rescan page"),
-      h("button", { class: "act", disabled: !n, onclick: doFill }, `Fill ${n} ticked field${n === 1 ? "" : "s"}`)));
+      h("button", { class: "act sec", onclick: closePanel }, "Done")));
   }
 
   function documentPicker(row) {
@@ -918,7 +941,7 @@
 
   function card(r) {
     const fillable = FILLABLE.has(r.status);
-    const badge = { ok: "ready", verify: "verify", flag: "decide", manual: "you", upload: "upload", none: "skip" }[r.status];
+    const badge = r.result?.ok ? "Filled" : { ok: "Ready", verify: "Ready", flag: "Review", manual: "Manual", upload: "Attach PDF", none: "Missing" }[r.status];
     const box = fillable ? h("input", { type: "checkbox", "aria-label": `Fill ${r.label}`, checked: r.approved,
       onchange: e => { r.approved = e.target.checked; render(); } }) : null;
     const where = r.f.section && !norm(r.label).includes(norm(r.f.section.heading)) ? h("span", { class: "where" }, `${r.f.section.heading} › `) : null;
@@ -929,7 +952,7 @@
       let input;
       if (r.f.options) {
         input = h("select", { "aria-label": `Value for ${r.label}`, onchange: e => {
-          const o = r.f.options[Number(e.target.value)];
+          const o = e.target.value === "" ? null : r.f.options[Number(e.target.value)];
           Object.assign(r, { option: o, value: o ? o.text : "", approved: !!o, status: o ? "flag" : "none" });
           if (o && !r.notes.includes("Chosen by you")) r.notes.push("Chosen by you");
           render();
@@ -948,11 +971,12 @@
     if (r.status !== "manual" && r.status !== "upload") {
       const current = S.maps[learnKey(r.f)] || "";
       el.append(h("details", { class: "teach", open: !!current && current !== "" && r.status === "none" },
-        h("summary", {}, current ? "Taught on this site — change" : "Wrong detail? Choose which of your details goes here"),
+        h("summary", {}, current ? "Change saved field mapping" : "Use a different saved detail"),
         h("select", { "aria-label": `Which of your details goes in ${r.label}`, onchange: e => teach(r, e.target.value) }, teachOptions(current))));
     }
     for (const n of r.notes) el.append(h("p", { class: "note" }, "⚠ ", n));
-    for (const n of r.soft || []) el.append(h("p", { class: "soft" }, "ⓘ ", n));
+    if (r.soft?.length) el.append(h("details", { class: "soft" }, h("summary", {}, "Why this answer"),
+      r.soft.map(note => h("p", {}, note))));
     if (r.result) el.append(h("p", { class: `res ${r.result.ok ? "ok" : "bad"}` },
       r.result.ok ? `✓ Checked: page shows "${r.result.actual}"` : `✗ ${r.error || `Page shows "${r.result.actual}", expected "${r.value}"`}`));
     return el;
@@ -970,8 +994,8 @@
     const word = app ? app.school : "SUBMIT";
     if (S.unlocked) return h("div", { class: "guard" }, "Submit buttons are unlocked on this page. GradFill still will not click them — that is yours.");
     const inp = h("input", { type: "text", placeholder: `Type ${word} to unlock`, "aria-label": "Unlock submit" });
-    return h("div", { class: "guard" },
-      "🔒 Submit / Pay / Certify / Send buttons are blocked on this page while GradFill is open.",
+    return h("details", { class: "guard" }, h("summary", {}, "Ready to continue?"),
+      "Review complete? Close GradFill with Done, then continue on the application.",
       h("div", { class: "row2" }, inp, h("button", { class: "act sec", onclick: () => {
         if (inp.value.trim() === word) { S.unlocked = true; render(h("div", { class: "msg" }, "Unlocked for this page only.")); }
         else inp.value = "";
@@ -1017,11 +1041,10 @@
     const waiting = S.rows.filter(r => r.status === "flag" && !r.result).length;
     const yours = S.rows.filter(r => (r.status === "manual" || r.status === "upload") && r.f.required).length;
     const msg = h("div", { class: `msg ${bad ? "err" : "good"}` },
-      `Filled and checked ${ok} field(s) — green outline on the page, amber means please double-check${bad ? `; ${bad} problem(s) — see the red ✗ rows` : ""}. `,
-      waiting ? h("b", {}, `${waiting} field(s) with a dashed outline were NOT filled — decide on them below. `) : "",
-      yours ? `${yours} required field(s) are yours to fill (e.g. password). ` : "",
-      newFields ? `${newFields} new question(s) appeared — press “Rescan page”. ` : "",
-      "Read the page yourself, then click the site's own Continue / Next button and open GradFill again on the next page.");
+      ok + " answers filled." + (bad ? " " + bad + " could not be filled." : ""),
+      waiting ? " Review " + waiting + " answers under Needs your attention." : "",
+      yours ? " Complete required uploads or manual answers on the application." : "",
+      newFields ? " New questions appeared. Choose Rescan page." : "");
     render(msg);
     panel.querySelector(".body").scrollTop = 0;
   }

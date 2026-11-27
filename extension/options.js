@@ -36,7 +36,44 @@ function build() {
     if (s.hint) fs.append(h("p", { class: "muted" }, s.hint));
     if (s.list) {
       const entries = h("div", {});
-      const appendEntry = (entry, i) => entries.append(h("div", { class: "entry" }, h("h3", {}, `${s.title} #${i + 1}`), fieldsFor(s, entry)));
+      const updateOrder = () => {
+        if (s.id !== "recommenders") return;
+        [...entries.children].forEach((node, index) => {
+          node.querySelector("h3").textContent = "Recommenders #" + (index + 1);
+          const [up, down] = node.querySelectorAll(".entry-order button");
+          up.disabled = index === 0;
+          down.disabled = index === entries.children.length - 1;
+          up.setAttribute("aria-label", "Move recommender " + (index + 1) + " up");
+          down.setAttribute("aria-label", "Move recommender " + (index + 1) + " down");
+        });
+      };
+      const appendEntry = (entry, i) => {
+        const node = h("div", { class: "entry" }, h("h3", {}, s.title + " #" + (i + 1)));
+        if (s.id === "recommenders") {
+          const move = direction => {
+            const index = profile.recommenders.indexOf(entry);
+            const target = index + direction;
+            if (target < 0 || target >= profile.recommenders.length) return;
+            const sibling = entries.children[target];
+            [profile.recommenders[index], profile.recommenders[target]] =
+              [profile.recommenders[target], profile.recommenders[index]];
+            if (direction < 0) entries.insertBefore(node, sibling);
+            else entries.insertBefore(sibling, node);
+            updateOrder();
+            dirty = true;
+            check();
+            const buttons = node.querySelectorAll(".entry-order button");
+            const preferred = buttons[direction < 0 ? 0 : 1];
+            (preferred.disabled ? buttons[direction < 0 ? 1 : 0] : preferred).focus();
+          };
+          node.append(h("div", { class: "entry-order row" },
+            h("button", { type: "button", onclick: () => move(-1) }, "↑ Move up"),
+            h("button", { type: "button", onclick: () => move(1) }, "↓ Move down")));
+        }
+        node.append(fieldsFor(s, entry));
+        entries.append(node);
+        updateOrder();
+      };
       profile[s.id].forEach(appendEntry);
       fs.append(entries, h("button", { type: "button", onclick: () => {
         const entry = GF.blankEntry(s);

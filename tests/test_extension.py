@@ -8,6 +8,7 @@ import functools
 import http.server
 import json
 import os
+import re
 import pathlib
 import shutil
 import sys
@@ -65,7 +66,11 @@ def panel(page):
 
 
 def card(page, text):
-    return panel(page).locator(".card").filter(has=page.locator(".lbl", has_text=text)).first
+    result = panel(page).locator(".card").filter(has=page.locator(".lbl", has_text=text)).first
+    result.evaluate("(node) => { for (let p = node.parentElement; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true; }")
+    for details in result.locator("details.soft").all():
+        details.locator("summary").click()
+    return result
 
 
 def open_gradfill(sw):
@@ -185,7 +190,7 @@ def main():
         # --- registration page, built like UCI's: one click fills what GradFill is sure about
         page.goto(base + "/practice/register.html")
         open_gradfill(sw)
-        expect(panel(page).locator(".msg.good")).to_contain_text("Filled and checked 6 field(s)")
+        expect(panel(page).locator(".msg.good")).to_contain_text("6 answers filled.")
         expect(panel(page).locator("select").first).to_have_value(stored["applications"][0]["id"])  # auto-linked
         assert page.input_value("#email") == "test@example.com"
         assert (page.input_value("#first"), page.input_value("#last")) == ("Test", "Applicant")
@@ -202,7 +207,7 @@ def main():
         # Berkeley-style: dropdowns labelled only "Month" / "Day" / "Year" beside a "Birthdate" row label
         page.goto(base + "/practice/register-b.html")
         open_gradfill(sw)
-        expect(panel(page).locator(".msg.good")).to_contain_text("Filled and checked 6 field(s)")
+        expect(panel(page).locator(".msg.good")).to_contain_text("6 answers filled.")
         assert (page.input_value("#bm"), page.input_value("#bd"), page.input_value("#by")) == ("5", "17", "2003")
         expect(card(page, "Birthdate › Month")).to_be_visible()
         page.goto(base + "/practice/register.html")
@@ -218,7 +223,7 @@ def main():
         # --- different wording, other formats, every kind of dropdown
         page.goto(base + "/practice/tricky.html")
         open_gradfill(sw)
-        expect(panel(page).locator(".msg")).to_contain_text("Filled and checked")
+        expect(panel(page).locator(".msg")).to_contain_text("answers filled.")
         got = {k: page.input_value(f"#{k}") for k in ["g1", "g2", "mail", "dob", "nat", "cc", "mob", "res", "town", "deg"]}
         assert got == {"g1": "Test", "g2": "Applicant", "mail": "test@example.com", "dob": "17-05-2003", "nat": "Indian",
                        "cc": "91", "mob": "9800000000", "res": "India", "town": "Delhi", "deg": "Bachelor's degree"}, got
@@ -230,7 +235,7 @@ def main():
             profile.address.line2 = 'IIT Delhi'; await chrome.storage.local.set({ profile }); }""")
         page.goto(base + "/practice/address.html")
         open_gradfill(sw)
-        expect(panel(page).locator(".msg")).to_contain_text("Filled and checked 5 field(s)")
+        expect(panel(page).locator(".msg")).to_contain_text("5 answers filled.")
         got = {k: page.input_value(f"#{k}") for k in ["country", "street", "city", "region", "postal"]}
         assert got == {"country": "IN", "street": "1 Main Rd\nIIT Delhi", "city": "Delhi", "region": "Delhi",
                        "postal": "110042"}, got
@@ -241,7 +246,7 @@ def main():
         # --- an "Add Institution" pop-up: post-secondary degree picked without asking, every field filled
         page.goto(base + "/practice/institution.html")
         open_gradfill(sw)
-        expect(panel(page).locator(".msg")).to_contain_text("Filled and checked")
+        expect(panel(page).locator(".msg")).to_contain_text("answers filled.")
         page.wait_for_timeout(500)
         got = {k: page.input_value(sel) for k, sel in {"inst": "#inst", "country": "#country", "city": "#city", "state": "#state",
                "sm": "[name=start_m]", "sd": "[name=start_d]", "sy": "[name=start_y]", "em": "[name=end_m]", "ed": "[name=end_d]",
@@ -257,14 +262,14 @@ def main():
         # --- publications: #1 straight away, the panel's dropdown switches to another paper
         page.goto(base + "/practice/publications.html")
         open_gradfill(sw)
-        expect(panel(page).locator(".msg")).to_contain_text("Filled and checked 6 field(s)")
+        expect(panel(page).locator(".msg")).to_contain_text("6 answers filled.")
         got = {k: page.input_value(sel) for k, sel in {"type": "#ptype", "title": "#ptitle", "venue": "#pvenue",
                "m": "[name=pm]", "y": "[name=py]", "auth": "#pauth"}.items()}
         assert got == {"type": "Conference Proceedings", "title": "Low-loss silicon nitride waveguides", "venue": "CLEO 2025",
                        "m": "5", "y": "2025", "auth": "H. Bose, S. Das"}, got
         pubs = panel(page).locator("label.pick", has_text="Which publication?").locator("select")
         pubs.select_option("1")
-        expect(panel(page).locator(".msg")).to_contain_text("Filled and checked 6 field(s)")
+        expect(panel(page).locator(".msg")).to_contain_text("6 answers filled.")
         got = {k: page.input_value(sel) for k, sel in {"type": "#ptype", "title": "#ptitle", "venue": "#pvenue",
                "m": "[name=pm]", "y": "[name=py]", "auth": "#pauth"}.items()}
         assert got == {"type": "Journal Article", "title": "Inverse-designed grating couplers", "venue": "Optics Letters",
@@ -275,7 +280,7 @@ def main():
         open_gradfill(sw)
         expect(panel(page)).to_be_visible()
         picker = panel(page).locator("label.pick", has_text="Which recommender?").locator("select")
-        expect(panel(page).locator(".msg")).to_contain_text("Filled and checked 8 field(s)")  # recommender #1 straight away
+        expect(panel(page).locator(".msg")).to_contain_text("8 answers filled.")  # recommender #1 straight away
         expect(picker).to_have_value("0")
         assert "manual" in card(page, "waive your right").get_attribute("class")
         got = {k: page.input_value(f"#{k}") for k in ["prefix", "rf", "rl", "org", "pos", "rel", "tel", "em"]}
@@ -284,7 +289,7 @@ def main():
         if os.environ.get("GF_SHOTS"):
             page.screenshot(path=os.path.join(os.environ["GF_SHOTS"], "recommender.png"))
         picker.select_option("1")  # switch to recommender #2
-        expect(panel(page).locator(".msg")).to_contain_text("Filled and checked 3 field(s)")  # "Professor" stays as is
+        expect(panel(page).locator(".msg")).to_contain_text("3 answers filled.")  # "Professor" stays as is
         got = {k: page.input_value(f"#{k}") for k in ["prefix", "rf", "rl", "org", "pos", "rel", "tel", "em"]}
         assert got == {"prefix": "", "rf": "Tim", "rl": "Schroeder", "org": "Humboldt University of Berlin", "pos": "Professor",
                        "rel": "", "tel": "", "em": ""}, got  # nothing of Asha's left behind
@@ -294,7 +299,7 @@ def main():
         # --- application page
         page.goto(base + "/practice/apply.html")
         open_gradfill(sw)
-        expect(panel(page).locator(".msg.good")).to_contain_text("NOT filled")
+        expect(panel(page).get_by_role("heading", name="Needs your attention", exact=False)).to_be_visible()
         # "Country" → "India (IN)": the one clearly matching option is picked, outlined amber to double-check
         assert page.input_value("#ctry") == "India (IN)" and "verify" in card(page, "Country *").get_attribute("class")
         assert page.input_value("#city") == "Delhi"  # label and the field's name agree
@@ -327,8 +332,8 @@ def main():
         expect(card(page, "Badge name").locator("input[type=text]")).to_have_value("Test")
         for c in panel(page).locator(".card.flag").all():
             c.locator("input[type=checkbox]").check()
-        panel(page).locator("button", has_text="Fill").click()
-        expect(panel(page).locator(".msg")).to_contain_text("Filled and checked")
+        panel(page).get_by_role("button", name=re.compile(r"^Fill \d+ selected$")).click()
+        expect(panel(page).locator(".msg")).to_contain_text("answers filled.")
         if os.environ.get("GF_SHOTS"):
             page.locator("#r2first").scroll_into_view_if_needed()
             r2.scroll_into_view_if_needed()
@@ -352,6 +357,7 @@ def main():
         page.click("text=Save & Continue")  # not a submit button: never blocked
         page.fill("#fav", "Library")
         page.check("[name=cert]")
+        panel(page).locator(".guard > summary").click()
         panel(page).locator(".guard input").fill("Practice University")
         panel(page).locator(".guard button").click()
         page.click("text=Submit Application")
@@ -375,6 +381,7 @@ def main():
             await chrome.storage.local.set({ tracker }); }""")
         page.goto(base + "/practice/apply.html")
         open_gradfill(sw)
+        panel(page).get_by_text("Application tracker", exact=True).click()
         panel(page).locator("label", has_text="Application").locator("select").select_option("other")
         panel(page).locator("button", has_text="Link this site").click()
         expect(panel(page).locator(".msg.good")).to_contain_text("now linked to Other U")
