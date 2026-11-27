@@ -31,6 +31,14 @@ GF.SECTIONS = [
     { k: "postal_code", label: "Postal / PIN code" },
     { k: "country", label: "Country" },
   ] },
+  { id: "current_address", title: "Current / mailing address", hint: "Where you currently live and receive mail, such as your US address. Kept separate from your permanent address.", fields: [
+    { k: "line1", label: "Address line 1" },
+    { k: "line2", label: "Address line 2" },
+    { k: "city", label: "City" },
+    { k: "state", label: "State / province" },
+    { k: "postal_code", label: "Postal / ZIP code" },
+    { k: "country", label: "Country" },
+  ] },
   { id: "citizenship", title: "Citizenship", fields: [
     { k: "country_of_citizenship", label: "Primary country of citizenship" },
     { k: "dual_citizenship", label: "Do you hold dual citizenship?", options: YES_NO },
@@ -299,7 +307,9 @@ GF.HEADINGS = [
   ["education", /education|academic (history|record|background)|institution|colleges?( attended)?$|universit(y|ies)( attended)?$|schools? attended|prior degree/i, "education"],
   ["employment", /employment|work experience|professional experience|\bjob\b|employer/i, "employment"],
   ["citizenship", /citizenship|nationality|immigration|visa/i, "citizenship"],
-  ["address", /address|contact information|mailing|residence/i, "address"],
+  ["address", /permanent address|legal address/i, "permanent address"],
+  ["current_address", /(current|mailing|correspondence|residential) address|address.*(current|mailing|correspondence|residential)|residence/i, "current address"],
+  ["address", /address|contact information/i, "address"],
 ];
 
 // School-level entries (not post-secondary): "Add Institution" style forms never mean these.

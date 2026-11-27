@@ -79,7 +79,17 @@
   function sectionOf(el, cache) {
     for (let box = el.closest(DIALOG); box; box = box.parentElement && box.parentElement.closest(DIALOG)) {
       const hit = classify(clean(dialogTitle(box)));
-      if (hit) return hit;
+      if (hit && !(hit.sec === "address" && hit.word === "address")) return hit;
+    }
+    const addressScope = el.closest(DIALOG) || el.closest("form");
+    if (addressScope) {
+      const types = [...addressScope.querySelectorAll('input[type="radio"]:checked, select')].map(control =>
+        control.tagName === "SELECT" ? clean(control.selectedOptions[0]?.text) : clean(labelFor(control)));
+      const selectedType = types.find(text => /^(permanent|current|mailing|correspondence|residential) address$/i.test(text));
+      if (selectedType) {
+        const heading = headingSection(el, cache);
+        if (!heading || (heading.sec === "address" && heading.word === "address")) return classify(selectedType);
+      }
     }
     const fromHeadings = headingSection(el, cache);
     if (fromHeadings) return fromHeadings;
@@ -316,7 +326,7 @@
   }
 
   // Same question on the same site → same key, so a choice you make once is reused.
-  const learnKey = f => (f.section ? f.section.sec + ":" : "") + norm(f.label || f.name);
+  const learnKey = f => (f.section ? f.section.sec + ":" + (/^(address|current_address)$/.test(f.section.sec) ? f.section.word + ":" : "") : "") + norm(f.label || f.name);
 
   async function teach(r, key) {
     const k = learnKey(r.f);
@@ -397,9 +407,12 @@
     }
 
     const ctxLabel = (f.section ? f.section.word + " " : "") + (f.label || "");
-    const taught = S.maps[learnKey(f)];
+    let taught = S.maps[learnKey(f)];
+    const addressMatch = GF.pickKey(f, ctxLabel);
+    if (/^(address|current_address)\./.test(taught || "") && addressMatch && addressMatch.conf !== "low" &&
+        /^(address|current_address)\./.test(addressMatch.key) && taught.split(".")[0] !== addressMatch.key.split(".")[0]) taught = null;
     if (taught === "-") { row.taught = true; row.notes.push("You chose to leave this field alone on this site"); return row; }
-    const pickd = special || (taught ? { key: taught, conf: "taught" } : GF.pickKey(f, ctxLabel));
+    const pickd = special || (taught ? { key: taught, conf: "taught" } : addressMatch);
     if (f.section?.sec === "other" || GF.OTHER_PERSON.test(label)) {
       row.notes.push("Asks about someone else (e.g. an emergency contact) — GradFill never puts your details here");
       return row;
@@ -417,7 +430,7 @@
 
     const notes = [], soft = [];
     let value = r.value, variants = GF.variants(row.key, value, f);
-    if (conf === "low") notes.push("Not sure this question asks for this detail — check, or choose another below");
+    if (conf === "low") notes.push(pickd.why?.startsWith("Choose current/") ? pickd.why : "Not sure this question asks for this detail — check, or choose another below");
     if (conf !== "discipline-opt-in" && /^(?:funding\.|application\.)/.test(key))
       notes.push("Review this answer for this application before filling.");
     if (conf === "discipline-opt-in") soft.push("Used your opted-in No. Verify it covers the full question.");
@@ -458,7 +471,7 @@
         row.notes = notes; return row;
       }
       // a dropdown that lists your exact value is a second clue that this is the right question
-      if (conf === "low" && !/^citizenship\.(?:second_country_of_citizenship|dual_citizenship)$/.test(key) &&
+      if (conf === "low" && !/^(address|current_address)\./.test(key) && !/^citizenship\.(?:second_country_of_citizenship|dual_citizenship)$/.test(key) &&
           c.exact && f.options.length > 2 && !/^(yes|no|y|n|true|false)$/i.test(value)) {
         notes.splice(notes.indexOf("Not sure this question asks for this detail — check, or choose another below"), 1);
         soft.push(`Matched because this dropdown lists your “${value}”`);
@@ -521,10 +534,11 @@
     // a single "Street" box and no line-2 box on the page: both address lines go in that one box
     const keys = new Set(S.rows.map(row => row.key));
     for (const r of S.rows) {
-      const m = /^(address\.|recommenders\.\d+\.address_)line1$/.exec(r.key || "");
+      const m = /^((?:address|current_address)\.|recommenders\.\d+\.address_)line1$/.exec(r.key || "");
       if (!m || !FILLABLE.has(r.status) || keys.has(r.key.replace(/line1$/, "line2"))) continue;
-      const src = r.key.startsWith("address.") ? S.profile.address : S.profile.recommenders[Number(r.key.split(".")[1])];
-      const second = r.key.startsWith("address.") ? src.line2 : src.address_line2;
+      const applicantAddress = /^(address|current_address)\./.test(r.key);
+      const src = applicantAddress ? S.profile[r.key.split(".")[0]] : S.profile.recommenders[Number(r.key.split(".")[1])];
+      const second = applicantAddress ? src.line2 : src.address_line2;
       if (!second) continue;
       r.value = r.f.tag === "textarea" ? `${r.value}\n${second}` : `${r.value}, ${second}`;
       r.soft.push(r.f.tag === "textarea" ? "Both address lines, one per line" : "Both address lines, joined with a comma");

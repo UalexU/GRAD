@@ -226,8 +226,8 @@ def main():
         expect(panel(page).locator(".msg")).to_contain_text("answers filled.")
         got = {k: page.input_value(f"#{k}") for k in ["g1", "g2", "mail", "dob", "nat", "cc", "mob", "res", "town", "deg"]}
         assert got == {"g1": "Test", "g2": "Applicant", "mail": "test@example.com", "dob": "17-05-2003", "nat": "Indian",
-                       "cc": "91", "mob": "9800000000", "res": "India", "town": "Delhi", "deg": "Bachelor's degree"}, got
-        assert page.get_attribute("#res", "data-chosen") == "India"  # picked from the list, not just typed
+                       "cc": "91", "mob": "9800000000", "res": "", "town": "", "deg": "Bachelor's degree"}, got
+        assert page.get_attribute("#res", "data-chosen") is None  # no current address saved
         assert panel(page).locator(".res.bad").count() == 0, panel(page).locator(".res.bad").all_inner_texts()
 
         # --- an "Add Address" pop-up: preset country, one Street box, Region that loads after Country
@@ -300,12 +300,12 @@ def main():
         page.goto(base + "/practice/apply.html")
         open_gradfill(sw)
         expect(panel(page).get_by_role("heading", name="Needs your attention", exact=False)).to_be_visible()
-        # "Country" → "India (IN)": the one clearly matching option is picked, outlined amber to double-check
-        assert page.input_value("#ctry") == "India (IN)" and "verify" in card(page, "Country *").get_attribute("class")
-        assert page.input_value("#city") == "Delhi"  # label and the field's name agree
+        # An unspecified address type needs review, including dropdowns.
+        assert page.input_value("#ctry") == "" and "flag" in card(page, "Country *").get_attribute("class")
+        assert page.input_value("#city") == ""  # address type must be reviewed
         assert page.input_value("#pname") == ""  # "Name of Participant": unsure, waits for you
         assert "dashed" in page.evaluate("document.getElementById('pname').style.outline")
-        assert page.input_value("#a1") == "1 Main Rd" and page.is_checked("[name=usc][value=N]")  # sure: filled
+        assert page.input_value("#a1") == "" and page.is_checked("[name=usc][value=N]")  # citizenship is still filled
         assert "none" in card(page, "Street Address Line 2").get_attribute("class")  # empty → not guessed
         assert "manual" in card(page, "Hispanic").get_attribute("class")
         assert "upload" in card(page, "Statement of Purpose").get_attribute("class")

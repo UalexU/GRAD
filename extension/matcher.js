@@ -58,7 +58,7 @@ var GF = globalThis.GF;
   // Decide which detail a field wants. Returns { key, conf: "high" | "verify" | "low", why }.
   // A field is filled automatically only when the evidence is strong: a specific label, the page's
   // own autofill hint, or two independent clues that agree.
-  GF.pickKey = function (f, ctxLabel) {
+  function pickKey(f, ctxLabel) {
     if ((f.section && f.section.sec === "other") || GF.OTHER_PERSON.test(f.label || "")) return null; // someone else's details
     const prefix = f.section ? f.section.word + " " : "";
     const fromLabel = rule(ctxLabel);
@@ -82,6 +82,23 @@ var GF = globalThis.GF;
     if (fromAttr) return { key: fromAttr.key, conf: fromAttr.conf === "high" && (!ctxLabel.trim() || typeKey === fromAttr.key) ? "verify" : "low", why: "the field's internal name" };
     if (typeKey) return { key: inSection(typeKey, f), conf: "verify", why: "the field type" };
     return null;
+  };
+
+  // Keep old address records as permanent; never borrow one address when the other is empty.
+  GF.pickKey = function (f, ctxLabel) {
+    const addressContext = /^(address|current_address)$/.test(f.section?.sec || "") || /\b(permanent|current|mailing|correspondence|residential)\b/i.test(ctxLabel);
+    const match = pickKey(f, addressContext ? ctxLabel.replace(/\b(permanent|current|mailing|correspondence|residential)\s*/gi, "") : ctxLabel);
+    if (!match || !match.key.startsWith("address.")) return match;
+    const typeOf = text => {
+      const permanent = /\bpermanent\b|\blegal address\b/i.test(text);
+      const current = /\b(current|mailing|correspondence|residential)\b|country of residence|residence country/i.test(text);
+      return permanent && current ? "ambiguous" : permanent ? "address" : current ? "current_address" : null;
+    };
+    const direct = typeOf(f.label || "") || typeOf([f.name, f.id].map(humanize).join(" "));
+    const kind = direct || typeOf(f.section?.heading || f.section?.word || "");
+    const key = match.key.replace(/^address/, kind === "current_address" ? "current_address" : "address");
+    return kind && kind !== "ambiguous" ? { ...match, key, conf: "high" } :
+      { ...match, key, conf: "low", why: "Choose current/mailing or permanent address for this field" };
   };
 
   // ---------- 2. writing a value the form's way ----------

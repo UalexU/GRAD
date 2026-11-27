@@ -163,3 +163,7 @@ To change it, edit `docs/portfolio/index.html` on the default branch (on github.
 file, click the pencil icon, commit). To replace the CV or photo, upload a new file with the same
 name (`Harshita_Bose_CV.pdf` or `harshita.jpg`) into `docs/portfolio/`. Every commit to the
 default branch redeploys the site within a minute or two; the **Actions** tab shows each deploy.
+
+### Permanent and current addresses
+
+Version 0.8.1 keeps your existing address as Permanent address. Enter your US residence separately under Current / mailing address in Settings, then Save details. Autofill uses the field label and section heading to choose between them. If the address type is unclear, review the suggested field mapping. A missing current address never falls back to your permanent address.

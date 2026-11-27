@@ -104,4 +104,22 @@ with sync_playwright() as pw:
     page.locator("#send-test").click()
     assert page.evaluate("document.body.dataset.sent") == "1"
     print("PASS: application fields, PDFs, distinct employer entries, stale edits, and closing the panel")
+    PROFILE["current_address"] = {"line1":"10 US Street", "line2":"Apt 2", "city":"New Haven", "state":"Connecticut", "postal_code":"06519", "country":"United States"}
+    sw.evaluate("profile => chrome.storage.local.set({profile,settings:{autoFill:true}})", PROFILE)
+    markup = '<form><h2>Permanent Address</h2><label for="pstreet">Street</label><input id="pstreet" autocomplete="street-address"><label for="pcity">City</label><input id="pcity"><h2>Current Mailing Address</h2><label for="cstreet">Street</label><input id="cstreet" autocomplete="street-address"><label for="ccity">City</label><input id="ccity"><label for="czip">ZIP</label><input id="czip"><h2>Other details</h2></form>'
+    page.route(base + "/addresses", lambda route: route.fulfill(body=markup, content_type="text/html"))
+    page.goto(base + "/addresses")
+    open_gradfill(sw)
+    expect(page.locator("#pstreet")).to_have_value("1 Main Rd")
+    expect(page.locator("#pcity")).to_have_value("Delhi")
+    expect(page.locator("#cstreet")).to_have_value("10 US Street, Apt 2")
+    expect(page.locator("#ccity")).to_have_value("New Haven")
+    expect(page.locator("#czip")).to_have_value("06519")
+    PROFILE.pop("current_address")
+    sw.evaluate("profile => chrome.storage.local.set({profile})", PROFILE)
+    page.reload()
+    open_gradfill(sw)
+    expect(page.locator("#cstreet")).to_have_value("")
+    expect(page.locator("#ccity")).to_have_value("")
+    print("PASS: distinct permanent and current addresses; missing current address never uses permanent")
     ctx.close()
