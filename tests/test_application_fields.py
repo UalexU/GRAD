@@ -54,6 +54,18 @@ with sync_playwright() as pw:
     sample_pdf(cv)
     settings.locator('#cv-file').set_input_files(str(cv))
     expect(settings.locator('#saved-documents .entry')).to_have_count(2)
+    variant = Path(tempfile.mkdtemp()) / cv.name
+    variant.write_bytes(cv.read_bytes().replace(b'/Helvetica', b'/Courier  '))
+    settings.locator('#cv-file').set_input_files(str(variant))
+    expect(settings.locator('#saved-documents .entry')).to_have_count(3)
+    second_cv = settings.locator('#saved-documents .entry').last
+    expect(second_cv.locator('input')).to_have_value(cv.name + ' (version 2)')
+    second_cv.locator('input').fill('Industry CV')
+    second_cv.get_by_role('button', name='Save label').click()
+    expect(settings.locator('#document-status')).to_contain_text('Label saved')
+    settings.locator('#cv-file').set_input_files(str(variant))
+    expect(settings.locator('#document-status')).to_contain_text('1 already saved')
+    expect(settings.locator('#saved-documents .entry')).to_have_count(3)
     PROFILE['employment']=[{'employer':'First University','title':'Assistant'},{'employer':'Second Company','title':'Intern','website':'https://employer.example/'}]
     PROFILE['contact']['linkedin']='https://www.linkedin.com/in/example'
     PROFILE['application']={'academic_discipline':'No','english_waiver':'Yes'}
@@ -78,10 +90,13 @@ with sync_playwright() as pw:
     expect(picker).to_have_value('')
     expect(page.locator('#org')).to_have_value('')
     file_picker=panel(page).get_by_label('PDF for Upload CV')
-    file_picker.select_option(label='sample-cv.pdf')
+    expect(file_picker).to_have_value('')
+    expect(file_picker.locator('option')).to_contain_text(['choose', 'sample-cv.pdf', 'Industry CV (sample-cv.pdf)'])
+    file_picker.select_option(label='Industry CV (sample-cv.pdf)')
     page.once('dialog',lambda dialog:dialog.accept())
     panel(page).get_by_role('button',name='Attach selected PDF').click()
     expect(page.locator('#cv')).to_have_value('C:\\fakepath\\sample-cv.pdf')
+    assert page.locator('#cv').evaluate("async input => (await input.files[0].text()).includes('/Courier')")
     PROFILE["application"]["auto_academic_no"] = "Yes"
     sw.evaluate("(profile) => chrome.storage.local.set({profile})", PROFILE)
     page.reload()
@@ -125,4 +140,19 @@ with sync_playwright() as pw:
     expect(page.locator("#cstreet")).to_have_value("")
     expect(page.locator("#ccity")).to_have_value("")
     print("PASS: distinct permanent and current addresses; missing current address never uses permanent")
+    # Exercise detection, official guidance, translated labels and the outstanding-fields control together.
+    markup = """<title>University of Cambridge</title><p>Submit your research proposal if requested.</p>
+        <form><label>Prénom<input id="given"></label><label>Research question<input id="question" required></label></form>"""
+    page.route(base + "/international", lambda route: route.fulfill(body=markup, content_type="text/html; charset=utf-8"))
+    page.goto(base + "/international")
+    open_gradfill(sw)
+    expect(panel(page).locator(".portal strong")).to_have_text("University of Cambridge")
+    expect(page.locator("#given")).to_have_value(PROFILE["personal"]["first_name"])
+    panel(page).get_by_text("Official admissions guidance", exact=True).click()
+    expect(panel(page).locator(".portal")).to_contain_text("Name at least one prospective supervisor")
+    expect(panel(page).locator(".required-nav")).to_contain_text("1 required answer still blank")
+    panel(page).locator(".required-nav button").click()
+    expect(page.locator("#question")).to_be_focused()
+    page.locator("#question").fill("Example question")
+    expect(panel(page).locator(".required-nav")).to_be_hidden()
     ctx.close()

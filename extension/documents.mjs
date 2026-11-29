@@ -11,6 +11,15 @@ async function load() {
   return (await chrome.storage.local.get("documents")).documents || [];
 }
 
+// Serialize read-modify-write operations across open settings tabs.
+async function updateDocuments(change) {
+  return navigator.locks.request("gradfill-documents", async () => {
+    const documents = await load();
+    const updated = change(documents);
+    await chrome.storage.local.set({ documents: updated });
+  });
+}
+
 async function render() {
   const documents = await load();
   list.replaceChildren();
@@ -22,6 +31,31 @@ async function render() {
     const detail = document.createElement("p");
     detail.className = "muted";
     detail.textContent = doc.summary;
+    const label = document.createElement("label");
+    label.className = "f";
+    label.textContent = "Label for " + doc.name;
+    const editor = document.createElement("input");
+    editor.value = doc.label || "";
+    editor.placeholder = "e.g. Research CV";
+    editor.maxLength = 80;
+    label.append(editor);
+    const save = document.createElement("button");
+    save.type = "button";
+    save.textContent = "Save label";
+    save.addEventListener("click", async () => {
+      const value = editor.value.trim();
+      try {
+        await updateDocuments(documents => {
+          const saved = documents.find(file => file.id === doc.id);
+          if (!saved) throw new Error("File removed");
+          saved.label = value;
+          return documents;
+        });
+        status.textContent = "Label saved for " + doc.name + ".";
+      } catch {
+        status.textContent = "Could not save label. Reopen Settings to check this file.";
+      }
+    });
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "Remove";
@@ -29,14 +63,14 @@ async function render() {
     remove.addEventListener("click", async () => {
       remove.disabled = true;
       try {
-        await chrome.storage.local.set({ documents: (await load()).filter(saved => saved.id !== doc.id) });
+        await updateDocuments(documents => documents.filter(saved => saved.id !== doc.id));
         await render();
       } catch {
         status.textContent = "Could not remove this file.";
         remove.disabled = false;
       }
     });
-    item.append(title, detail, remove);
+    item.append(title, detail, label, save, remove);
     list.append(item);
   }
 }
@@ -78,7 +112,7 @@ for (const [input, kind] of inputs) {
     for (const [control] of inputs) control.disabled = true;
     status.textContent = "Reading selected PDFs on this device…";
     try {
-      let documents = await load();
+      const additions = [];
       for (const file of selected) {
         if (file.size > 4 * 1024 * 1024) throw new Error("PDFs must be 4 MB or smaller.");
         const bytes = new Uint8Array(await file.arrayBuffer());
@@ -89,12 +123,27 @@ for (const [input, kind] of inputs) {
           try { summary = await summarizeTranscript(bytes); }
           catch { summary = "Credit totals could not be read locally. Check the PDF and enter the total manually."; }
         }
-        documents = documents.filter(doc => doc.kind !== kind || (kind === "transcript" && doc.name !== file.name));
-        documents.push({ id: crypto.randomUUID(), kind, name: file.name, summary, data: bytes.toBase64() });
+        additions.push({ id: crypto.randomUUID(), kind, name: file.name, summary, data: bytes.toBase64() });
       }
-      await chrome.storage.local.set({ documents });
+      let skipped = 0;
+      await updateDocuments(documents => {
+        for (const file of additions) {
+          if (documents.some(saved => saved.kind === file.kind && saved.data === file.data)) {
+            skipped++;
+            continue;
+          }
+          const names = documents.filter(saved => saved.kind === file.kind && saved.name === file.name);
+          if (names.length) {
+            let version = 2;
+            while (names.some(saved => saved.label === file.name + " (version " + version + ")")) version++;
+            file.label = file.name + " (version " + version + ")";
+          }
+          documents.push(file);
+        }
+        return documents;
+      });
       await render();
-      status.textContent = "PDFs saved locally.";
+      status.textContent = skipped ? (additions.length - skipped) + " added, " + skipped + " already saved." : "PDFs saved locally.";
     } catch (error) {
       status.textContent = "PDFs could not be saved. Check the file format, size and browser storage space. " + error.message;
     } finally {

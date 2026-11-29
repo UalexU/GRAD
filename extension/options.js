@@ -15,8 +15,8 @@ function h(tag, attrs, ...kids) {
 }
 
 function input(f, value, onchange) {
-  const attrs = { "data-k": f.k, oninput: e => { onchange(e.target.value.trim()); dirty = true; check(); } };
-  if (f.allowMonth) return h("input", { ...attrs, type: "text", placeholder: "YYYY-MM or YYYY-MM-DD", value: value || "" });
+  const attrs = { "data-k": f.k, oninput: e => { e.target.removeAttribute("aria-invalid"); onchange(e.target.value.trim()); dirty = true; check(); } };
+  if (f.allowMonth) return h("input", { ...attrs, type: "text", "data-partial-date": true, placeholder: "YYYY-MM or YYYY-MM-DD", value: value || "" });
   if (f.type === "textarea") return h("textarea", attrs, value || "");
   if (f.options) return h("select", attrs, f.options.map(o => h("option", { value: o, selected: o === value }, o || "—")));
   return h("input", { ...attrs, type: f.type || "text", value: value || "" });
@@ -104,6 +104,47 @@ function normalise(p) {
   return base;
 }
 
+function readBackup(data) {
+  const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
+  if (!record(data) || data.gradfill !== 1) throw new Error("Choose a GradFill backup file.");
+  const next = {};
+  if ("profile" in data) {
+    if (!record(data.profile) || !GF.SECTIONS.some(s => Object.hasOwn(data.profile, s.id)))
+      throw new Error("No recognized profile sections in this file.");
+    for (const section of GF.SECTIONS) {
+      if (!Object.hasOwn(data.profile, section.id)) continue;
+      const saved = data.profile[section.id];
+      if (section.list && !Array.isArray(saved)) throw new Error("Invalid " + section.title + " entries.");
+      for (const entry of section.list ? saved : [saved]) {
+        if (!record(entry)) throw new Error("Invalid " + section.title + " entry.");
+        for (const field of section.fields) {
+          if (!Object.hasOwn(entry, field.k)) continue;
+          const value = entry[field.k];
+          if (typeof value !== "string" && typeof value !== "number")
+            throw new Error("Invalid value for " + section.title + " / " + field.label);
+          entry[field.k] = String(value);
+        }
+      }
+    }
+    next.profile = normalise(data.profile);
+  }
+  if ("tracker" in data) {
+    if (!record(data.tracker) || !Array.isArray(data.tracker.applications) ||
+        !data.tracker.applications.every(app => record(app) && typeof app.id === "string" && typeof app.school === "string"))
+      throw new Error("The application tracker in this backup is invalid.");
+    next.tracker = data.tracker;
+  }
+  if (!next.profile && !next.tracker) throw new Error("The file contains no profile or application tracker.");
+  return next;
+}
+
+function validDate(value) {
+  if (!/^\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?$/.test(value)) return false;
+  if (value.length === 7) return true;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 // Doubts about your saved details. Nothing is changed automatically.
 function doubts(p) {
   const out = [], today = new Date();
@@ -116,8 +157,8 @@ function doubts(p) {
     if (!v) return;
     const where = `${s.title}${n} → ${f.label}`;
     if (v !== v.trim() || /\s{2,}/.test(v)) out.push(`${where} has extra spaces`);
-    if (f.allowMonth && !/^\d{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?$/.test(v))
-      out.push(where + " needs a date in YYYY-MM or YYYY-MM-DD format");
+    if (f.allowMonth && !validDate(v))
+      out.push(where + " needs a valid date in YYYY-MM or YYYY-MM-DD format");
     if (f.type === "email" && !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(v)) out.push(`${where} doesn't look like an email`);
     if (f.type === "tel" && !v.startsWith("+")) out.push(`${where} has no +country code`);
   });
@@ -133,10 +174,22 @@ function doubts(p) {
   range(p.tests.gre_verbal, 130, 170, "GRE verbal"); range(p.tests.gre_quant, 130, 170, "GRE quant");
   range(p.tests.gre_writing, 0, 6, "GRE writing"); range(p.tests.toefl_total, 0, 120, "TOEFL total");
   range(p.tests.ielts_overall, 0, 9, "IELTS overall"); range(p.tests.duolingo_score, 10, 160, "Duolingo");
+  for (const skill of ["reading", "speaking", "writing", "listening"]) {
+    range(p.tests["ielts_" + skill], 0, 9, "IELTS " + skill);
+  }
+  for (const section of GF.SECTIONS.filter(s => ["education", "employment", "research"].includes(s.id))) {
+    p[section.id].forEach((entry, index) => {
+      const start = entry.start_date, end = entry.end_date;
+      if (!validDate(start) || !validDate(end)) return;
+      const precision = Math.min(start.length, end.length);
+      if (start.slice(0, precision) > end.slice(0, precision))
+        out.push(section.title + " #" + (index + 1) + " ends before it starts");
+    });
+  }
   p.education.forEach((e, i) => {
     if (e.gpa && !e.gpa_scale) out.push(`Education #${i + 1}: GPA has no scale`);
     if (e.gpa && e.gpa_scale && Number(e.gpa) > Number(e.gpa_scale)) out.push(`Education #${i + 1}: GPA is above its scale`);
-    if (e.start_date && e.end_date && e.end_date < e.start_date) out.push(`Education #${i + 1}: ends before it starts`);
+
   });
   p.recommenders.forEach((r, i) => {
     if (/@(gmail|yahoo|outlook|hotmail)\./i.test(r.email)) out.push(`Recommender #${i + 1} uses a personal email — some schools want an institutional one`);
@@ -155,8 +208,21 @@ function check() {
 }
 
 async function save() {
-  await chrome.storage.local.set({ profile });
+  const invalidDate = [...form.querySelectorAll("input[data-partial-date]")].find(field => field.value && !validDate(field.value.trim()));
+  if (invalidDate) {
+    invalidDate.focus();
+    statusEl.textContent = "Check the highlighted date. Enter YYYY-MM or a valid YYYY-MM-DD.";
+    invalidDate.setAttribute("aria-invalid", "true");
+    return;
+  }
+  try {
+    await chrome.storage.local.set({ profile });
+  } catch {
+    statusEl.textContent = "Could not save the profile. Your edits are still here.";
+    return;
+  }
   dirty = false;
+  document.getElementById("restore").hidden = !isEmpty(profile);
   statusEl.textContent = `Saved ${new Date().toLocaleTimeString()} — export a backup now and then (bottom of this page)`;
 }
 
@@ -173,7 +239,8 @@ showBackupAge();
 
 document.getElementById("save").addEventListener("click", save);
 document.getElementById("export").addEventListener("click", async () => {
-  const data = await chrome.storage.local.get(["profile", "tracker"]);
+  const data = await chrome.storage.local.get("tracker");
+  data.profile = profile;
   const blob = new Blob([JSON.stringify({ gradfill: 1, ...data }, null, 2)], { type: "application/json" });
   const a = h("a", { href: URL.createObjectURL(blob), download: `gradfill-backup-${new Date().toISOString().slice(0, 10)}.json` });
   a.click();
@@ -186,13 +253,20 @@ document.getElementById("import").addEventListener("change", async e => {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
-    if (data.gradfill !== 1) throw new Error("not a GradFill backup");
-    if (!confirm("Replace your current details and tracker with this backup?")) return;
-    const next = { profile: normalise(data.profile) };
-    if (data.tracker && Array.isArray(data.tracker.applications)) next.tracker = data.tracker;
+    const next = readBackup(data);
+    const contents = [];
+    if (next.profile) contents.push("profile details");
+    if (next.tracker) contents.push(next.tracker.applications.length + " tracked applications");
+    if (!confirm("Replace " + contents.join(" and ") + " from this backup?" +
+        (dirty && next.profile ? " Your unsaved profile edits will be replaced." : ""))) return;
     await chrome.storage.local.set(next);
-    profile = next.profile; build(); check();
-    document.getElementById("restore").hidden = true;
+    if (next.profile) {
+      profile = next.profile;
+      dirty = false;
+      build();
+      check();
+      document.getElementById("restore").hidden = !isEmpty(profile);
+    }
     statusEl.textContent = "Backup restored";
   } catch (err) {
     alert(`Could not import: ${err.message}`);
@@ -220,7 +294,7 @@ auto.addEventListener("change", async () => {
 });
 chrome.storage.local.get("settings").then(got => { auto.checked = (got.settings || {}).autoFill !== false; });
 
-const isEmpty = p => !Object.values(p.personal).some(Boolean) && !Object.values(p.contact).some(Boolean);
+const isEmpty = p => !GF.SECTIONS.some(s => (s.list ? p[s.id] : [p[s.id]]).some(entry => s.fields.some(f => Boolean(entry[f.k]))));
 document.getElementById("restoreBtn").addEventListener("click", () => document.getElementById("import").click());
 
 chrome.storage.local.get("profile").then(got => {

@@ -163,7 +163,9 @@
       el.dataset.gradfill = String(n);
       const f = {
         gid: String(n++), el, tag: el.tagName.toLowerCase(), type, name: el.name || "",
-        required: el.required || el.getAttribute("aria-required") === "true",
+        required: el.required || el.getAttribute("aria-required") === "true" ||
+          /(?:\*|\(required\))\s*$/i.test(labelFor(el) || "") ||
+          !!el.closest('[role="radiogroup"][aria-required="true"]'),
         placeholder: el.placeholder || "", maxlength: el.maxLength > 0 ? el.maxLength : null,
         section: sectionOf(el, cache), id: el.id || "", autocomplete: el.getAttribute("autocomplete") || "",
         fresh: isFresh(el, fresh),
@@ -513,6 +515,9 @@
 
   function plan() {
     const fields = scan();
+    const portal = GF.detectPortal?.(document);
+    if (S.portal?.university !== portal?.university) S.appId = matchApp(portal);
+    S.portal = portal;
     for (const sec of ["employment", "research"]) {
       const first = fields.find(field => field.section?.sec === sec)?.el;
       if (first !== S.entryForms[sec]) {
@@ -737,11 +742,17 @@
     if (!app.status || app.status === "Not started") app.status = "In progress";
     await chrome.storage.local.set({ tracker });
   }
-  function matchApp() {
+  function matchApp(portal = S.portal) {
     const apps = (S.tracker && S.tracker.applications) || [];
     const host = location.hostname;
-    const hit = apps.find(a => linked(a, host));
-    return hit ? hit.id : "";
+    const candidates = apps.filter(app => linked(app, host));
+    if (portal?.university) {
+      const matching = candidates.filter(app => norm(app.school) === norm(portal.university));
+      return matching.length === 1 ? matching[0].id : "";
+    }
+    // A shared application provider can serve different schools on the same host.
+    if (/(?:^|\.)(?:liaisoncas\.com|lianet\.liaisoncas\.com|embark\.com|uni-assist\.de|studielink\.nl|myworkdayjobs\.com|interfolio\.com|academictransfer\.com|slate\.org)$/.test(host)) return "";
+    return candidates.length === 1 ? candidates[0].id : "";
   }
   function linked(a, host) {
     if ((a.portalHosts || []).includes(host)) return true;
@@ -754,7 +765,7 @@
     app.portalHosts = [...new Set([...(app.portalHosts || []), location.hostname])];
     await chrome.storage.local.set({ tracker });
     S.tracker = tracker;
-    render(h("div", { class: "msg good" }, `${location.hostname} is now linked to ${app.school}. GradFill will pick it automatically here.`));
+    render(h("div", { class: "msg good" }, `${location.hostname} is now linked to ${app.school}. Review the selected application when you open GradFill.`));
   }
 
   // ---------- submit guard ----------
@@ -813,7 +824,16 @@
     .teach select { margin-top: 4px; font-size: 13px; }
     .card.manual, .card.upload { border-left-color: #6b4fbb; } .card.none { border-left-color: #9aa3b2; }
     .top { display: flex; gap: 8px; align-items: flex-start; }
-    .top .lbl { flex: 1; font-weight: 600; cursor: pointer; }
+    .top .lbl { flex: 1; text-align: start; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+    .top .lbl:hover { color: var(--link); text-decoration: underline; }
+    .portal { padding-bottom: 10px; border-bottom: 1px solid var(--border); margin-bottom: 10px; overflow-wrap: anywhere; }
+    .portal strong { display: block; font-size: 16px; }
+    .portal summary { cursor: pointer; color: var(--link); padding: 6px 0; }
+    .portal ul { padding-inline-start: 20px; margin: 4px 0; }
+    .portal a { color: var(--link); }
+    .required-nav { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:6px; background:var(--warning-bg); }
+    .required-nav[hidden] { display:none; }
+    .required-nav button { padding:4px 8px; }
     .badge { font-size: 11px; padding: 1px 6px; border-radius: 10px; background: var(--badge); color: var(--ink); white-space: nowrap; }
     .note { font-size: 12px; margin: 4px 0 0; color: var(--warn); }
     .card.manual .note, .card.upload .note { color: var(--violet); } .card.none .note { color: var(--muted); }
@@ -838,15 +858,61 @@
   const panel = h("div", { class: "panel", role: "dialog", "aria-label": "GradFill review panel" });
   root.append(panel);
 
+  function portalSummary() {
+    const portal = S.portal;
+    const name = portal?.university || location.hostname;
+    const box = h("section", { class: "portal", "aria-label": "Application portal" },
+      h("strong", {}, name), h("span", { class: "muted" },
+        portal?.university ? location.hostname : "University unconfirmed"));
+    if (portal?.requirements?.length) {
+      box.append(h("details", {}, h("summary", {}, "Requirements shown on this page (" + portal.requirements.length + ")"),
+        h("ul", {}, portal.requirements.map(text => h("li", {}, text)))));
+    }
+    const guides = portal?.university ? GF.programGuides?.(portal.university) || [] : [];
+    if (guides.length) box.append(h("details", {}, h("summary", {}, "Official admissions guidance"),
+      h("small", { class: "muted" }, "Selected program details checked 29 Nov 2026. See the guide for your entry year."),
+      h("ul", {}, guides.map(guide => h("li", {}, h("a", {
+        href: guide.url, target: "_blank", rel: "noopener noreferrer",
+      }, guide.title), guide.items?.length ? h("ul", {}, guide.items.map(item => h("li", {}, item))) : null)))));
+    return box;
+  }
+
+  function needsRequiredAnswer(row) {
+    const { f } = row;
+    if (!f.required || !f.el.isConnected) return false;
+    if (f.group) {
+      if (f.type === "checkbox" && f.options.some(o => o.el.required && !o.el.checked)) return true;
+      return !f.options.some(o => o.el.checked);
+    }
+    if (f.type === "file") return !f.el.files?.length;
+    if (f.tag === "select") return !f.el.value.trim() || GF.isPlaceholder(f.el.selectedOptions[0]?.text || "");
+    const value = String(f.el.value ?? f.el.innerText ?? "").trim();
+    return !value || (f.combo && GF.isPlaceholder(value));
+  }
+
+  function updateRequiredCount(count) {
+    const nav = panel.querySelector(".required-nav");
+    if (!nav) return;
+    nav.hidden = !count;
+    nav.firstChild.textContent = count + " required " + (count === 1 ? "answer" : "answers") + " still blank";
+  }
+  function refreshRequiredCount(event) {
+    if (host.isConnected && !S.filling && event.target !== host)
+      updateRequiredCount(S.rows.filter(needsRequiredAnswer).length);
+  }
+  document.addEventListener("input", refreshRequiredCount, true);
+  document.addEventListener("change", refreshRequiredCount, true);
+
   function render(message) {
     panel.replaceChildren();
     panel.append(h("header", {}, h("b", {}, "GradFill · Fill this page"),
       h("button", { title: "Close", "aria-label": "Close", onclick: closePanel }, "×")));
     const body = h("div", { class: "body" });
     panel.append(body);
+    body.append(portalSummary());
     if (message) body.append(message);
 
-    if (!S.profile || !Object.values(S.profile.personal || {}).some(Boolean)) {
+    if (!hasProfile()) {
       body.append(h("div", { class: "msg warn" }, "Your details are empty. Add them in GradFill settings first.",
         h("div", { class: "row2" }, h("button", { class: "act", onclick: () => chrome.runtime.sendMessage({ type: "open-options" }) }, "Open settings"))));
       return;
@@ -894,10 +960,16 @@
     body.append(h("div", { class: "mode" }, S.autoFill ? "Automatic fill is on. Review highlighted answers below." : "Review mode. Select answers, then press Fill selected.", settingsButton));
 
     const completed = S.rows.filter(row => row.result?.ok);
-    const attention = S.rows.filter(row => !row.result?.ok && (row.status === "flag" || row.result || row.documentKind ||
-      (row.status === "none" && (row.f.required || row.list))));
+    const required = S.rows.filter(needsRequiredAnswer);
+    const attention = S.rows.filter(row => !row.result?.ok && (row.status === "flag" || row.result ||
+      (row.documentKind && !row.f.el.files?.length) ||
+      (!FILLABLE.has(row.status) && required.includes(row)) || (row.status === "none" && row.list)));
     const ready = S.rows.filter(row => !row.result && ["ok", "verify"].includes(row.status));
     const other = S.rows.filter(row => !completed.includes(row) && !attention.includes(row) && !ready.includes(row));
+    const nextRequired = () => { const row = S.rows.find(needsRequiredAnswer); if (row) locate(row); };
+    body.append(h("div", { class: "required-nav" }, h("span", { role: "status" }),
+      h("button", { class: "act sec", onclick: nextRequired }, "Show first")));
+    updateRequiredCount(required.length);
     body.append(h("p", { class: "muted", role: "status" },
       completed.length + " filled · " + ready.length + " ready · " + attention.length + " need attention"));
     for (const [heading, rows] of [["Needs your attention", attention], ["Ready to fill", ready]]) {
@@ -923,7 +995,7 @@
     if (!files.length) return h("p", { class: "soft" }, "Add a PDF in GradFill Settings, or use the page’s own file picker.");
     const choice = h("select", { "aria-label": "PDF for " + row.label },
       h("option", { value: "" }, "— choose a saved PDF —"),
-      files.map(file => h("option", { value: file.id }, file.name)));
+      files.map(file => h("option", { value: file.id }, file.label && file.label !== file.name ? file.label + " (" + file.name + ")" : file.name)));
     const feedback = h("p", { class: "soft", role: "status" });
     const button = h("button", { class: "act sec", type: "button", disabled: true, onclick: async () => {
       button.disabled = true;
@@ -934,7 +1006,8 @@
         if (!doc || !input.isConnected || input.disabled || input.type !== "file")
           throw new Error("This upload field changed. Rescan and select the PDF again.");
         if (input.files?.length) throw new Error("This field already has a file. Remove it on the page before replacing it.");
-        if (!window.confirm("Attach " + doc.name + " to " + location.hostname + "?\nThe portal may upload it immediately.")) return;
+        const selectedName = doc.label ? doc.label + " (" + doc.name + ")" : doc.name;
+        if (!window.confirm("Attach " + selectedName + " to " + location.hostname + "?\nThe portal may upload it immediately.")) return;
         if (!input.isConnected || input.disabled || input.files?.length)
           throw new Error("This upload field changed. Rescan before attaching.");
         const transfer = new DataTransfer();
@@ -957,9 +1030,15 @@
     const fillable = FILLABLE.has(r.status);
     const badge = r.result?.ok ? "Filled" : { ok: "Ready", verify: "Ready", flag: "Review", manual: "Manual", upload: "Attach PDF", none: "Missing" }[r.status];
     const box = fillable ? h("input", { type: "checkbox", "aria-label": `Fill ${r.label}`, checked: r.approved,
-      onchange: e => { r.approved = e.target.checked; render(); } }) : null;
+      onchange: e => {
+        r.approved = e.target.checked;
+        const count = S.rows.filter(row => row.approved).length;
+        const action = panel.querySelector(".foot .act");
+        action.textContent = "Fill " + count + " selected";
+        action.disabled = !count;
+      } }) : null;
     const where = r.f.section && !norm(r.label).includes(norm(r.f.section.heading)) ? h("span", { class: "where" }, `${r.f.section.heading} › `) : null;
-    const lbl = h("span", { class: "lbl", title: "Show on page", onclick: () => locate(r) }, where, r.label, r.f.required ? " *" : "");
+    const lbl = h("button", { type: "button", class: "lbl", title: "Show on page", onclick: () => locate(r) }, where, r.label, r.f.required ? " *" : "");
     const el = h("div", { class: `card ${r.status}` }, h("div", { class: "top" }, box, lbl, h("span", { class: "badge" }, badge)));
 
     if (fillable || (r.status === "none" && r.key && r.f.type !== "file")) {
@@ -997,7 +1076,9 @@
   }
 
   function locate(r) {
-    const el = r.f.group ? r.f.options[0].el : r.f.el;
+    const el = elOf(r);
+    if (!el.isConnected) { replan(); return; }
+    el.focus({ preventScroll: true });
     el.scrollIntoView({ block: "center", behavior: "smooth" });
     mark(el, COLORS.find);
     setTimeout(() => { if (!r.result) mark(el, r.status === "flag" ? COLORS.flag : "", r.status === "flag"); }, 1800);
@@ -1053,7 +1134,7 @@
     if (!host.isConnected) return;
     const { ok, bad, newFields } = result;
     const waiting = S.rows.filter(r => r.status === "flag" && !r.result).length;
-    const yours = S.rows.filter(r => (r.status === "manual" || r.status === "upload") && r.f.required).length;
+    const yours = S.rows.filter(r => (r.status === "manual" || r.status === "upload") && needsRequiredAnswer(r)).length;
     const msg = h("div", { class: `msg ${bad ? "err" : "good"}` },
       ok + " answers filled." + (bad ? " " + bad + " could not be filled." : ""),
       waiting ? " Review " + waiting + " answers under Needs your attention." : "",
@@ -1065,7 +1146,7 @@
 
   onBlocked = text => {
     show();
-    render(h("div", { class: "msg err" }, `Blocked “${text}”. Review everything, then unlock at the bottom of this panel if you really want to submit.`));
+    render(h("div", { class: "msg err" }, `Blocked “${text}”. Choose Done after reviewing your answers to continue on the portal.`));
   };
 
   async function load() {
@@ -1074,7 +1155,7 @@
     S.maps = S.allMaps[location.hostname] || {};
     S.autoFill = (got.settings || {}).autoFill !== false; // on unless you turn it off in settings
     S.profile = got.profile || null;
-    S.documents = (got.documents || []).map(({ id, name, kind }) => ({ id, name, kind }));
+    S.documents = (got.documents || []).map(({ id, name, kind, label }) => ({ id, name, kind, label }));
     S.tracker = got.tracker || null;
     S.appId = matchApp();
   }
@@ -1089,7 +1170,11 @@
     if (!host.isConnected) document.documentElement.append(host);
   }
 
-  const hasProfile = () => S.profile && Object.values(S.profile.personal || {}).some(Boolean);
+  const hasProfile = () => S.profile && GF.SECTIONS.some(section => {
+    const values = S.profile[section.id];
+    const entries = Array.isArray(values) ? values : [values];
+    return entries.some(entry => entry && section.fields.some(field => !!entry[field.k]));
+  });
   // Clicking the icon = scan, and (unless turned off) fill the fields GradFill is sure about.
   async function start() {
     if (S.filling) return;

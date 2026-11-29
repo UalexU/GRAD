@@ -113,6 +113,9 @@ def main():
         employment.get_by_role("button", name="Add work experience").click()
         fourth_job = employment.locator(".entry").nth(3)
         fourth_job.locator('[data-k="employer"]').fill("Fourth employer")
+        fourth_job.locator('[data-k="start_date"]').fill("2026-02-30")
+        settings.locator("#save").click()
+        expect(fourth_job.locator('[data-k="start_date"]')).to_have_attribute("aria-invalid", "true")
         fourth_job.locator('[data-k="start_date"]').fill("2026-08")
         fourth_job.locator('[data-k="description"]').fill("Built a research prototype.")
         research = settings.locator("#sec-research")
@@ -122,6 +125,14 @@ def main():
         expect(settings.locator("#status")).to_contain_text("Saved")
         settings.reload()
         expect(citizenship.locator('[data-k="second_country_of_citizenship"]')).to_have_value("Spain")
+        assert settings.evaluate("""() => {
+            const tracker = {applications: []};
+            const partial = readBackup({gradfill: 1, tracker});
+            if (partial.tracker !== tracker || 'profile' in partial) return false;
+            try { readBackup({gradfill: 1, profile: {education: 'invalid'}}); }
+            catch { return true; }
+            return false;
+        }""")
         expect(fourth_job.locator('[data-k="employer"]')).to_have_value("Fourth employer")
         expect(fourth_job.locator('[data-k="start_date"]')).to_have_value("2026-08")
         expect(fourth_job.locator('[data-k="description"]')).to_have_value("Built a research prototype.")

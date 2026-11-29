@@ -9,6 +9,14 @@ Two pieces that work together, with all your data kept **only in your own browse
   fees, documents and recommenders. Its data lives inside the extension, and GradFill logs each page
   it fills there.
 
+## Reviewing a US or European application
+
+Click GradFill on an application page to see which university it recognizes, the instructions it found there, and the required answers still blank. Use the required-answer shortcut to jump to the next field. The panel recognizes 14 US and European university domains and also reads school branding and explicitly labeled destination selectors on shared portals.
+
+For eight universities, **Official admissions guidance** links to a specific program or doctoral registration guide and summarizes selected requirements checked November 29, 2026. Check the linked guide for the full requirements for your program and entry year. The panel reads only the page you open it on.
+
+In Settings, save ECTS credits separately from other credit totals, enter your degree classification and instruction language, and label different CVs or transcripts. When attaching a PDF, choose the version you want. GradFill keeps the original filename for the portal.
+
 ## Install the extension (once)
 
 1. Download this repo (Code → Download ZIP) and unzip it.
